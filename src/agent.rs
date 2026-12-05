@@ -138,7 +138,7 @@ async fn authenticate(
 
 async fn cancel_authentication(agent: &Agent, _cookie: &str) -> Result<(), Error> {
     let mut sender = agent.sender.lock().await;
-    let _ = sender.send(Message::PolkitComplete).await;
+    let _ = sender.send(Message::Cancel).await;
     Ok(())
 }
 
