@@ -10,19 +10,19 @@ use std::collections::HashMap;
 
 use futures::channel::mpsc::{Receiver, Sender};
 
-use futures::SinkExt;
-
 use crate::{Message, PasswordMessage};
+use futures::SinkExt;
+use tokio::sync::Mutex;
 
 const OBJECT_PATH: &str = "/org/waycrate/PolicyKit1/AuthenticationAgent";
 
 struct Agent {
-    pw_receiver: Receiver<PasswordMessage>,
-    sender: Sender<Message>,
+    pw_receiver: Mutex<Receiver<PasswordMessage>>,
+    sender: Mutex<Sender<Message>>,
 }
 
 async fn authenticate_inner(
-    agent: &mut Agent,
+    agent: &Agent,
     action_id: &str,
     msg: &str,
     icon_name: &str,
@@ -43,14 +43,16 @@ async fn authenticate_inner(
                 .unwrap_or("Unknown".to_owned())
         })
         .collect();
-    let _ = agent
-        .sender
+
+    let mut sender = agent.sender.lock().await;
+    let _ = sender
         .send(Message::PolkitComing {
             user_names,
             action_id: action_id.to_owned(),
             icon_name: icon_name.to_owned(),
         })
         .await;
+    drop(sender);
     let mut session = PolkitAgentSession::new(users[0], cookie)?;
     let mut retry_count = 3;
     while retry_count >= 0 {
@@ -59,20 +61,23 @@ async fn authenticate_inner(
             match message {
                 PolkitMessage::Error(error) => {
                     tracing::error!("error: {error}");
-                    let _ = agent.sender.send(Message::PolkitError(error)).await;
+
+                    let mut sender = agent.sender.lock().await;
+                    let _ = sender.send(Message::PolkitError(error)).await;
                 }
                 PolkitMessage::Info(info) => {
-                    let _ = agent.sender.send(Message::PolkitInfo(info)).await;
+                    let mut sender = agent.sender.lock().await;
+                    let _ = sender.send(Message::PolkitInfo(info)).await;
                 }
                 PolkitMessage::Request { prompt, .. } => {
-                    let _ = agent
-                        .sender
+                    let mut sender = agent.sender.lock().await;
+                    let _ = sender
                         .send(Message::PolkitPasswordRequest {
                             prompt,
                             message: msg.to_owned(),
                         })
                         .await;
-                    match agent.pw_receiver.recv().await {
+                    match agent.pw_receiver.lock().await.recv().await {
                         Ok(PasswordMessage::Password(password)) => {
                             session.response(Response {
                                 password: &password,
@@ -106,7 +111,7 @@ async fn authenticate_inner(
 }
 
 async fn authenticate(
-    agent: &mut Agent,
+    agent: &Agent,
     action_id: &str,
     msg: &str,
     icon_name: &str,
@@ -124,12 +129,15 @@ async fn authenticate(
         identifiers,
     )
     .await;
-    let _ = agent.sender.send(Message::PolkitComplete).await;
+
+    let mut sender = agent.sender.lock().await;
+    let _ = sender.send(Message::PolkitComplete).await;
     result
 }
 
-async fn cancel_authentication(agent: &mut Agent, _cookie: &str) -> Result<(), Error> {
-    let _ = agent.sender.send(Message::PolkitComplete).await;
+async fn cancel_authentication(agent: &Agent, _cookie: &str) -> Result<(), Error> {
+    let mut sender = agent.sender.lock().await;
+    let _ = sender.send(Message::PolkitComplete).await;
     Ok(())
 }
 
@@ -139,8 +147,8 @@ pub async fn init_agent(
 ) -> Result<Connection, zbus_polkit_agent::error::Error> {
     polkit_agent_instance(
         move || Agent {
-            pw_receiver,
-            sender,
+            pw_receiver: Mutex::new(pw_receiver),
+            sender: Mutex::new(sender),
         },
         authenticate,
         cancel_authentication,
