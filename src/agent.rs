@@ -77,6 +77,7 @@ async fn authenticate_inner(
                             message: msg.to_owned(),
                         })
                         .await;
+                    drop(sender);
                     match agent.pw_receiver.lock().await.recv().await {
                         Ok(PasswordMessage::Password(password)) => {
                             session.response(Response {

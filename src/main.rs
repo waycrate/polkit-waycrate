@@ -152,7 +152,7 @@ fn update(dialog: &mut PolkitDialog, message: Message) -> Task<Message> {
                     exclusive_zone: Some(-1),
                     anchor: Anchor::all(),
                     layer: Layer::Overlay,
-                    keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                    keyboard_interactivity: KeyboardInteractivity::OnDemand,
                     output_option: OutputOption::LastOutput,
                     ..Default::default()
                 },
@@ -171,8 +171,10 @@ fn update(dialog: &mut PolkitDialog, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::PolkitComplete => {
-            let id = dialog.current_id.take().unwrap();
             dialog.password.clear();
+            let Some(id) = dialog.current_id.take() else {
+                return Task::none();
+            };
             iced_runtime::task::effect(Action::Window(WindowAction::Close(id)))
         }
         Message::Cancel => {
